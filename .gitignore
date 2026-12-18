@@ -1,0 +1,37 @@
+# Secrets
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.env
+
+# More secrets and local data (Phase 10)
+.env.*
+!.env.example
+!.env.production.example
+*.pem
+*.key
+backups/
+*.dump
+*.sql.gz
+.ruff_cache/
+coverage/
+frontend/coverage/
+e2e/node_modules/
+test-results/
+playwright-report/
+api.log

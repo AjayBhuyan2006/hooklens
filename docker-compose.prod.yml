@@ -1,0 +1,148 @@
+# HookLens: PRODUCTION single-server deployment (one Docker host).
+#
+#   cp .env.production.example .env.production      # then fill in every value
+#   docker compose -f docker-compose.prod.yml --env-file .env.production build
+#   docker compose -f docker-compose.prod.yml --env-file .env.production up -d db
+#   docker compose -f docker-compose.prod.yml --env-file .env.production run --rm migrate
+#   docker compose -f docker-compose.prod.yml --env-file .env.production up -d
+#
+# Differences from docker-compose.yml (development):
+#   * PostgreSQL has NO published port: only containers on the private network reach it.
+#   * Only Caddy (the reverse proxy) is published: ports 80 and 443, with automatic HTTPS.
+#   * The API, the dashboard and the database are not reachable from outside directly.
+#   * No pgAdmin, no Mailpit. Mail goes through a real SMTP server.
+#   * Migrations are a separate, manual step ("run --rm migrate"), NOT run by every
+#     API/worker replica at start-up. The API and workers only check (/ready) that the
+#     schema is up to date. Run it once per release, before starting the new version.
+#   * Set TRUSTED_PROXY_HOPS=1 (Caddy is one proxy in front of the API) so rate limits see real client addresses.
+#   * The app refuses to start with an unsafe configuration (APP_ENV=production, see
+#     app/core/config.py): a clear list of problems is printed instead.
+#
+# Scale workers with:  docker compose -f docker-compose.prod.yml --env-file .env.production up -d --scale worker=2
+
+x-backend: &backend
+  image: hooklens-backend:${HOOKLENS_VERSION:-latest}
+  build: .
+  init: true
+  restart: unless-stopped
+  env_file: .env.production
+  environment: &backend-env
+    APP_ENV: production
+    LOG_FORMAT: json
+    POSTGRES_HOST: db
+    POSTGRES_PORT: "5432"
+  networks: [internal]
+  # Containers are throw-away: nothing is written inside them.
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env.production}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.production}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env.production}
+    volumes:
+      - hooklens_pgdata:/var/lib/postgresql/data
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    # No "ports:" on purpose. To reach the database from your computer use an SSH
+    # tunnel (README, "Database access in production"), never a public port.
+
+  # One-off job: docker compose ... run --rm migrate
+  migrate:
+    <<: *backend
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+    profiles: ["tools"]   # not started by "up -d"
+
+  api:
+    <<: *backend
+    environment:
+      <<: *backend-env
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "20"]
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/ready', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    expose: ["8000"]
+
+  worker:
+    <<: *backend
+    environment:
+      <<: *backend-env
+      WORKER_HEARTBEAT_FILE: /tmp/worker-heartbeat
+    command: ["python", "-m", "app.worker"]
+    depends_on:
+      db:
+        condition: service_healthy
+    # On "docker compose stop" the worker gets SIGTERM and finishes the delivery it is sending.
+    stop_grace_period: 40s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,sys,time; sys.exit(0 if time.time()-os.path.getmtime('/tmp/worker-heartbeat')<180 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  frontend:
+    image: hooklens-frontend:${HOOKLENS_VERSION:-latest}
+    build:
+      context: ./frontend
+      args:
+        # The address of the API as the BROWSER sees it: the public HTTPS address.
+        VITE_API_BASE_URL: ${PUBLIC_BASE_URL:?set PUBLIC_BASE_URL in .env.production}
+    restart: unless-stopped
+    environment:
+      API_ORIGIN: ${PUBLIC_BASE_URL}
+    networks: [internal]
+    expose: ["8080"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # Reverse proxy: HTTPS (certificates from Let's Encrypt, renewed automatically),
+  # routes /api /hook /health /ready to the API and everything else to the dashboard.
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS (your domain name) in .env.production}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env.production}
+      WEBHOOK_MAX_BODY: ${WEBHOOK_MAX_BODY:-2MB}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data        # certificates: keep this volume or you hit Let's Encrypt limits
+      - caddy_config:/config
+    networks: [internal]
+    depends_on:
+      api:
+        condition: service_healthy
+      frontend:
+        condition: service_started
+
+networks:
+  internal:   # private network of this stack; only the proxy publishes ports (80 and 443)
+
+volumes:
+  hooklens_pgdata:
+  caddy_data:
+  caddy_config:

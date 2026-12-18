@@ -1,0 +1,158 @@
+# HookLens: PostgreSQL + API + delivery worker + dashboard. DEVELOPMENT / local use.
+# (For a server on the internet use docker-compose.prod.yml, see README "Deployment".)
+#
+#   docker compose up -d --build        everything
+#   docker compose up -d db             only the database (develop on your machine)
+#   docker compose --profile tools up -d pgadmin   add the pgAdmin database GUI (http://localhost:5050)
+#   docker compose --profile mail up -d mailpit    add a fake mail server (http://localhost:8025)
+#
+# The API and the worker are two processes of the same image. They share one
+# database (and so one job queue). Run more workers with:
+#   docker compose up -d --scale worker=3
+
+x-backend: &backend
+  build: .
+  image: hooklens-backend
+  restart: unless-stopped
+  env_file: .env
+  init: true   # a tiny init process: reaps children and forwards stop signals
+  environment:
+    # Inside Docker the database is reached by its service name, on its own port.
+    POSTGRES_HOST: db
+    POSTGRES_PORT: "5432"
+    # The image defaults to production rules; this file is for local use.
+    APP_ENV: ${APP_ENV:-development}
+    LOG_FORMAT: ${LOG_FORMAT:-text}
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: hooklens-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - hooklens_pgdata:/var/lib/postgresql/data   # data survives restarts and rebuilds
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Runs "alembic upgrade head" once and exits. The API and the worker wait for it.
+  migrate:
+    build: .
+    image: hooklens-backend
+    env_file: .env
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      APP_ENV: ${APP_ENV:-development}
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    <<: *backend
+    container_name: hooklens-api
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      APP_ENV: ${APP_ENV:-development}
+      LOG_FORMAT: ${LOG_FORMAT:-text}
+      # Fail at "docker compose up" with a clear message instead of crashing later.
+      AUTH_SECRET_KEY: ${AUTH_SECRET_KEY:?Set AUTH_SECRET_KEY in .env (see .env.example)}
+    ports:
+      - "${API_PORT:-8000}:8000"
+    healthcheck:   # /ready also checks the database and that migrations are applied
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/ready', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  worker:
+    <<: *backend
+    command: ["python", "-m", "app.worker"]
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      APP_ENV: ${APP_ENV:-development}
+      LOG_FORMAT: ${LOG_FORMAT:-text}
+      # The worker touches this file every loop; the healthcheck checks it is fresh.
+      WORKER_HEARTBEAT_FILE: /tmp/worker-heartbeat
+    # On "docker compose stop" the worker gets SIGTERM and finishes the delivery
+    # it is sending. This is how long Docker waits before killing it.
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,sys,time; sys.exit(0 if time.time()-os.path.getmtime('/tmp/worker-heartbeat')<180 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # The address of the API as the BROWSER sees it.
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000}
+    container_name: hooklens-frontend
+    restart: unless-stopped
+    environment:
+      # Used by nginx for the Content-Security-Policy (the browser may call only
+      # this origin besides the dashboard itself). Same value as VITE_API_BASE_URL.
+      API_ORIGIN: ${VITE_API_BASE_URL:-http://localhost:8000}
+    ports:
+      - "${FRONTEND_PORT:-5173}:8080"
+    depends_on:
+      - api
+
+  # ---- Optional development tools: they start only when their profile is asked for. ----
+
+  # pgAdmin 4: a web GUI for the database (browse tables, run SQL, edit rows).
+  # Reachable from THIS computer only (127.0.0.1). It talks to the database over
+  # the Docker network as host "db", port 5432 (not the 5433 you use from Windows).
+  pgadmin:
+    profiles: ["tools"]
+    image: dpage/pgadmin4:9
+    container_name: hooklens-pgadmin
+    restart: unless-stopped
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL:-admin@example.com}
+      # No default password on purpose: pgAdmin refuses to start without one.
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD:-}
+      PGADMIN_CONFIG_SERVER_MODE: "True"
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
+    ports:
+      - "127.0.0.1:${PGADMIN_PORT:-5050}:80"
+    volumes:
+      - hooklens_pgadmin:/var/lib/pgadmin
+      - ./tools/pgadmin/servers.json:/pgadmin4/servers.json:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Mailpit: catches every email the API sends, so verification links can be
+  # opened in a browser without a real mail account. Development only.
+  mailpit:
+    profiles: ["mail"]
+    image: axllent/mailpit:v1.21
+    container_name: hooklens-mailpit
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8025:8025"   # inbox in the browser
+      - "127.0.0.1:1025:1025"   # SMTP, for EMAIL_BACKEND=smtp with SMTP_PORT=1025
+
+volumes:
+  hooklens_pgdata:
+  hooklens_pgadmin:

@@ -1,0 +1,17 @@
+# Tool configuration only (HookLens is an application, not a package).
+[tool.ruff]
+line-length = 140
+target-version = "py311"
+extend-exclude = ["alembic/versions"]
+
+[tool.ruff.lint]
+# E/F: pycodestyle errors + pyflakes (unused imports/variables, undefined names)
+# B: likely bugs (flake8-bugbear)   I: import order
+select = ["E", "F", "B", "I"]
+ignore = ["B008", "E501"]  # B008: FastAPI Depends() defaults are intentional; E501: line length is not enforced
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B011"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

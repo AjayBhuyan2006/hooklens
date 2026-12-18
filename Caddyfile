@@ -1,0 +1,32 @@
+# Reverse proxy for docker-compose.prod.yml. Values come from the environment.
+{
+	email {$ACME_EMAIL}
+}
+
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	# The API and the public webhook endpoint (anything a webhook provider or the
+	# dashboard sends to the backend). Webhook bodies are limited by the app itself
+	# (MAX_BODY_BYTES); this is a second, outer limit.
+	@backend path /api/* /hook/* /health /ready
+	handle @backend {
+		request_body {
+			max_size {$WEBHOOK_MAX_BODY}
+		}
+		reverse_proxy api:8000
+	}
+
+	# Everything else is the dashboard (React single-page app).
+	handle {
+		reverse_proxy frontend:8080
+	}
+
+	# Webhook tokens are part of the URL path, so these logs contain them: keep them
+	# on the server only, short-lived (WARN level logs only errors, not every request).
+	log {
+		output stdout
+		format json
+		level WARN
+	}
+}

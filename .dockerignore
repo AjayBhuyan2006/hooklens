@@ -1,0 +1,24 @@
+# Keep secrets, tools and the frontend out of the backend image's build context.
+.env
+.env.*
+!.env.example
+!.env.production.example
+.venv
+venv
+.git
+.github
+.pytest_cache
+.ruff_cache
+__pycache__
+*.pyc
+tests
+tools
+frontend
+e2e
+backups
+README.md
+docker-compose*.yml
+Caddyfile
+requirements-dev.txt
+pyproject.toml
+docs

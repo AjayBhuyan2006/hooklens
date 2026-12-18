@@ -1,0 +1,14 @@
+{
+  "Servers": {
+    "1": {
+      "Name": "HookLens (Docker)",
+      "Group": "Servers",
+      "Host": "db",
+      "Port": 5432,
+      "MaintenanceDB": "hooklens",
+      "Username": "hooklens_user",
+      "SSLMode": "prefer",
+      "Comment": "The PostgreSQL container of this project. The password is asked once (it is POSTGRES_PASSWORD in your .env)."
+    }
+  }
+}
