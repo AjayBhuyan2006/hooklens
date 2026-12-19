@@ -1,4 +1,4 @@
-"""Sending email (only the verification code at the moment).
+"""Sending email (the sign-up verification code and the password reset code).
 
 Three backends, chosen with EMAIL_BACKEND:
 
@@ -42,6 +42,19 @@ def send_verification_email(settings: Settings, *, to: str, code: str) -> None:
         "If you did not create a HookLens account you can ignore this message.\n"
     )
     deliver(settings, Outgoing(to=to, subject=f"{code} is your HookLens verification code", text=text))
+
+
+def send_password_reset_email(settings: Settings, *, to: str, code: str) -> None:
+    minutes = settings.password_reset_minutes
+    text = (
+        "Someone asked to reset the password of your HookLens account.\n\n"
+        f"Your password reset code is: {code}\n\n"
+        "Enter it on the HookLens page and choose a new password.\n"
+        f"The code works once and expires in {minutes} minutes. "
+        "Never share it with anyone.\n\n"
+        "If you did not ask for this, you can ignore this message: your password has not changed.\n"
+    )
+    deliver(settings, Outgoing(to=to, subject=f"{code} is your HookLens password reset code", text=text))
 
 
 def deliver(settings: Settings, message: Outgoing) -> None:

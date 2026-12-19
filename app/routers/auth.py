@@ -20,11 +20,13 @@ from app.routers.dependencies import (
     set_session_cookie,
 )
 from app.schemas.auth import (
+    ForgotPasswordRequest,
     LoginRequest,
     ProvidersRead,
     RegisterRequest,
     RegisterResponse,
     ResendVerificationRequest,
+    ResetPasswordRequest,
     UserRead,
     VerifyEmailRequest,
 )
@@ -32,6 +34,7 @@ from app.services import (
     auth_service,
     email_service,
     google_oauth_service,
+    password_reset_service,
     rate_limiter,
     session_service,
     verification_service,
@@ -146,6 +149,57 @@ def resend_verification(
     if user and user.is_active and user.password_hash and not user.email_verified:
         _send_verification(session, user, settings, background)
     return {"detail": "If this address has an unverified account, a new code is on its way."}
+
+
+@router.post("/forgot-password", status_code=status.HTTP_202_ACCEPTED)
+def forgot_password(
+    payload: ForgotPasswordRequest,
+    request: Request,
+    session: SessionDep,
+    settings: SettingsDep,
+    background: BackgroundTasks,
+) -> dict:
+    """Email a 6-digit reset code if this address has a password account.
+
+    The answer is the same whether or not the address has an account, so this
+    cannot be used to find out who is registered. Per address: one code a minute
+    and three an hour (counted whether or not the account exists)."""
+    email = auth_service.normalize_email(payload.email)
+    email_key = rate_limiter.hashed(email)
+    rate_limiter.enforce(session, settings, "forgot_ip", client_ip(request, settings))
+    rate_limiter.enforce(session, settings, "forgot_cooldown", email_key)
+    rate_limiter.enforce(session, settings, "forgot_email", email_key)
+    user = user_repository.get_by_email(session, email)
+    if password_reset_service.can_reset(user):
+        code = password_reset_service.create_code(session, user, settings)
+        background.add_task(email_service.send_password_reset_email, settings, to=user.email, code=code)
+    return {"detail": "If this address has an account, a reset code is on its way."}
+
+
+@router.post("/reset-password", response_model=UserRead)
+def reset_password(
+    payload: ResetPasswordRequest,
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    settings: SettingsDep,
+) -> UserRead:
+    """Choose a new password with the 6-digit code from the email, then sign in.
+
+    Every other login of the account is ended. Wrong, expired and used-up codes
+    (and unknown addresses) all get the same answer."""
+    email = auth_service.normalize_email(payload.email)
+    rate_limiter.enforce(session, settings, "reset_ip", client_ip(request, settings))
+    rate_limiter.enforce(session, settings, "reset_email", rate_limiter.hashed(email))
+    user = user_repository.get_by_email(session, email)
+    try:
+        user = password_reset_service.reset(session, user, payload.code, payload.new_password, settings)
+    except password_reset_service.InvalidResetCodeError:
+        raise ApiProblem(
+            400, "That code is not correct, or it has expired. Check the email or ask for a new code.", "invalid_code"
+        ) from None
+    _start_session(response, request, session, user, settings)
+    return user_read(user)
 
 
 @router.post("/login", response_model=UserRead)

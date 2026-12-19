@@ -87,6 +87,13 @@ export default function AuthProvider({ children }) {
     [completeSignIn],
   )
 
+  // Same idea for "forgot password": the right code sets the new password AND
+  // starts the session, so the person lands on the dashboard.
+  const resetPassword = useCallback(
+    async (details) => completeSignIn(await authService.resetPassword(details)),
+    [completeSignIn],
+  )
+
   // Registering does NOT sign anybody in: the email address has to be confirmed
   // first (see VerifyEmailPage), so this only reports that the email was sent.
   const register = useCallback(async (credentials) => authService.register(credentials), [])
@@ -107,8 +114,8 @@ export default function AuthProvider({ children }) {
   }, [])
 
   const value = useMemo(
-    () => ({ ...state, login, register, verifyEmail, logout, retry }),
-    [state, login, register, verifyEmail, logout, retry],
+    () => ({ ...state, login, register, verifyEmail, resetPassword, logout, retry }),
+    [state, login, register, verifyEmail, resetPassword, logout, retry],
   )
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

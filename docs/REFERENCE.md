@@ -1736,7 +1736,7 @@ app/
   services/signature_service.py  HMAC-SHA256 signing and verification of incoming webhooks
   services/rate_limiter.py     PostgreSQL fixed-window counters
   core/middleware.py           CSRF header check, API body limit, security headers
-  routers/auth.py              /api/auth/register, verify-email, resend-verification, login, logout, logout-all, me, providers, google/login, google/callback
+  routers/auth.py              /api/auth/register, verify-email, resend-verification, forgot-password, reset-password, login, logout, logout-all, me, providers, google/login, google/callback
   claim_legacy_hooks.py        python -m app.claim_legacy_hooks (give old hooks an owner)
   core/secret_box.py           encrypts the secret headers kept for forwarding
   routers/health.py            GET /health

@@ -1,5 +1,5 @@
 -- HookLens database schema (PostgreSQL 16), generated from the Alembic migrations
--- at revision b5d8f2a61c93 with: pg_dump --schema-only --no-owner --no-privileges
+-- at revision c7e1a4d90b52 with: pg_dump --schema-only --no-owner --no-privileges
 --
 -- STRUCTURE ONLY: no users, no captured requests, no secrets.
 --
@@ -10,9 +10,6 @@
 -- Do not run it on a database that already has HookLens tables.
 -- Regenerate it after every new migration (see database/README.md).
 
---
--- PostgreSQL database dump
---
 --
 -- PostgreSQL database dump
 --
@@ -270,6 +267,41 @@ ALTER SEQUENCE public.hooks_id_seq OWNED BY public.hooks.id;
 
 
 --
+-- Name: password_reset_codes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.password_reset_codes (
+    id integer NOT NULL,
+    user_id integer NOT NULL,
+    code_hash character varying(64) NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    used_at timestamp with time zone,
+    attempts integer DEFAULT 0 NOT NULL
+);
+
+
+--
+-- Name: password_reset_codes_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.password_reset_codes_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: password_reset_codes_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.password_reset_codes_id_seq OWNED BY public.password_reset_codes.id;
+
+
+--
 -- Name: rate_limit_counters; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -400,6 +432,13 @@ ALTER TABLE ONLY public.hooks ALTER COLUMN id SET DEFAULT nextval('public.hooks_
 
 
 --
+-- Name: password_reset_codes id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.password_reset_codes ALTER COLUMN id SET DEFAULT nextval('public.password_reset_codes_id_seq'::regclass);
+
+
+--
 -- Name: retention_runs id; Type: DEFAULT; Schema: public; Owner: -
 --
 
@@ -475,6 +514,14 @@ ALTER TABLE ONLY public.email_verification_tokens
 
 ALTER TABLE ONLY public.hooks
     ADD CONSTRAINT hooks_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: password_reset_codes password_reset_codes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.password_reset_codes
+    ADD CONSTRAINT password_reset_codes_pkey PRIMARY KEY (id);
 
 
 --
@@ -638,6 +685,20 @@ CREATE INDEX ix_hooks_user_id ON public.hooks USING btree (user_id);
 
 
 --
+-- Name: ix_password_reset_codes_code_hash; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX ix_password_reset_codes_code_hash ON public.password_reset_codes USING btree (code_hash);
+
+
+--
+-- Name: ix_password_reset_codes_user_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_password_reset_codes_user_id ON public.password_reset_codes USING btree (user_id);
+
+
+--
 -- Name: ix_rate_limit_counters_window_start; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -715,9 +776,17 @@ ALTER TABLE ONLY public.hooks
 
 
 --
+-- Name: password_reset_codes password_reset_codes_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.password_reset_codes
+    ADD CONSTRAINT password_reset_codes_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
 -- PostgreSQL database dump complete
 --
 
 
 
-INSERT INTO alembic_version (version_num) VALUES ('b5d8f2a61c93');
+INSERT INTO alembic_version (version_num) VALUES ('c7e1a4d90b52');

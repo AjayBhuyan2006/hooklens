@@ -27,6 +27,18 @@ export async function resendVerification(email) {
   return response.data
 }
 
+/** Emails a 6-digit reset code. The answer is the same for every address. */
+export async function forgotPassword(email) {
+  const response = await api.post('/api/auth/forgot-password', { email })
+  return response.data
+}
+
+/** Sets a new password with the emailed code. The API also signs the person in (cookie). */
+export async function resetPassword({ email, code, newPassword }) {
+  const response = await api.post('/api/auth/reset-password', { email, code, new_password: newPassword })
+  return response.data
+}
+
 /** The API sets the login cookie itself; nothing is returned or stored here. */
 export async function login({ email, password }) {
   const response = await api.post('/api/auth/login', { email, password })

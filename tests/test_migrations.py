@@ -210,3 +210,24 @@ def test_the_code_migration_adds_the_attempt_counter_and_drops_only_unused_links
         command.upgrade(config, "head")
         with database_engine.begin() as connection:
             connection.execute(text("DELETE FROM users WHERE email = 'mig-code@example.com'"))
+
+
+def test_the_password_reset_migration_creates_and_removes_its_table(database_engine: Engine) -> None:
+    from alembic.config import Config
+
+    from alembic import command
+    from tests.conftest import PROJECT_ROOT
+
+    config = Config(str(PROJECT_ROOT / "alembic.ini"))
+    config.attributes["configure_logger"] = False
+    command.downgrade(config, "b5d8f2a61c93")
+    try:
+        assert "password_reset_codes" not in inspect(database_engine).get_table_names()
+    finally:
+        command.upgrade(config, "head")
+    inspector = inspect(database_engine)
+    assert {"id", "user_id", "code_hash", "created_at", "expires_at", "used_at", "attempts"} == {
+        c["name"] for c in inspector.get_columns("password_reset_codes")
+    }
+    assert any(i["unique"] and i["column_names"] == ["code_hash"] for i in inspector.get_indexes("password_reset_codes"))
+    assert inspector.get_foreign_keys("password_reset_codes")[0]["options"].get("ondelete") == "CASCADE"

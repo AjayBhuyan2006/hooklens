@@ -56,6 +56,29 @@ class ResendVerificationRequest(BaseModel):
     email: Email
 
 
+class ForgotPasswordRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: Email
+
+
+class ResetPasswordRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: Email
+    # Exactly six digits; anything else is refused before it can count as a guess.
+    code: str = Field(pattern=r"^[0-9]{6}$")
+    new_password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=MAX_PASSWORD_LENGTH)
+
+    @model_validator(mode="after")
+    def check_password(self) -> "ResetPasswordRequest":
+        if not self.new_password.strip():
+            raise ValueError("The password cannot be only spaces")
+        if self.new_password.lower() == str(self.email).lower():
+            raise ValueError("The password cannot be your email address")
+        return self
+
+
 class ProvidersRead(BaseModel):
     google: bool
 

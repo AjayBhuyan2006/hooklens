@@ -96,6 +96,7 @@ DELETE_ORDER = (
     "hooks",
     "auth_sessions",
     "email_verification_tokens",
+    "password_reset_codes",
     "retention_runs",
     "rate_limit_counters",
     "users",

@@ -259,6 +259,7 @@ def test_the_protected_list_covers_every_api_route() -> None:
     public = {
         ("POST", "/api/auth/register"), ("POST", "/api/auth/login"), ("POST", "/api/auth/logout"),
         ("POST", "/api/auth/verify-email"), ("POST", "/api/auth/resend-verification"),
+        ("POST", "/api/auth/forgot-password"), ("POST", "/api/auth/reset-password"),
         ("GET", "/api/auth/providers"), ("GET", "/api/auth/google/login"), ("GET", "/api/auth/google/callback"),
     }  # fmt: skip
     seen = set()

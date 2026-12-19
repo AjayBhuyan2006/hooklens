@@ -105,6 +105,15 @@ export default function LoginPage() {
           autoComplete="current-password"
           disabled={submitting}
         />
+        <p className="-mt-2 text-right text-sm">
+          <Link
+            to="/forgot-password"
+            state={{ email: email.trim() }}
+            className="text-accent hover:text-accent-strong"
+          >
+            Forgot password?
+          </Link>
+        </p>
         {formError && (
           <p role="alert" className="rounded-md border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger">
             {formError}

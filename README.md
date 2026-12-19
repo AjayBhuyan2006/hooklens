@@ -92,6 +92,7 @@ requirements.txt     runtime dependencies   requirements-dev.txt      tests, lin
 | `users` | accounts | email (unique), password hash, `email_verified`, `is_active` |
 | `auth_sessions` | server-side logins | user, token hash, idle/absolute expiry |
 | `email_verification_tokens` | 4-digit email codes | user, keyed hash of the code, expiry, wrong-guess counter, used time |
+| `password_reset_codes` | 6-digit "forgot password" codes | user, keyed hash of the code, expiry, guess counter, used time |
 | `hooks` | one webhook URL | token (unique), name, `relay_url`, `is_active`, encrypted signing secret, `user_id` |
 | `captures` | every received request | `hook_id` (FK, cascade), method, path, headers/query (JSONB), raw body (bytea), size, IP, `received_at` |
 | `delivery_jobs` | the queue | `capture_id` (FK), `delivery_id` (UUID), type (relay/replay), status, attempts, `next_attempt_at`, lock owner/time |
@@ -101,7 +102,7 @@ requirements.txt     runtime dependencies   requirements-dev.txt      tests, lin
 
 Deleting a hook deletes its captures, jobs and attempts (`ON DELETE CASCADE`). Every query that returns a user's data
 filters by `user_id`; the tests check that another user gets 404 for each object. Schema changes are Alembic migrations
-in `alembic/versions` (latest: `b5d8f2a61c93`).
+in `alembic/versions` (latest: `c7e1a4d90b52`).
 
 ## 6. Installation and local development (Windows PowerShell)
 
@@ -192,6 +193,19 @@ Until then the account cannot sign in. Google sign-in needs no code: Google has 
 The code works once, expires after `EMAIL_CODE_MINUTES` (10), and allows `EMAIL_CODE_MAX_ATTEMPTS` (5) wrong guesses, after which it is
 destroyed and a new one must be requested (at most one per minute and three per hour per address). Only 10,000 codes exist, so these limits,
 not secrecy, are the protection: a stranger has roughly a 5-in-10,000 chance per code. The code is stored only as a keyed hash.
+
+### Forgot password
+
+On the sign-in page, **Forgot password?** asks for the account email. HookLens emails a **6-digit code** ("Your password reset code is: 482913");
+the next page takes the code plus a new password. A correct code sets the password, **signs out every other login of that account**,
+and signs the person in, so they land on the dashboard.
+
+- The page and the API answer **the same way whether or not the email has an account**, so nobody can use the form to find out who is registered.
+  (The code only arrives if there is an account; look in the inbox and spam folder.)
+- Six digits, not four: a stolen reset takes over a whole account. Same guards as the sign-up code: 10 minutes, one use, 5 wrong guesses
+  destroy the code (`PASSWORD_RESET_MINUTES`, `PASSWORD_RESET_MAX_ATTEMPTS`), and rate limits (one code a minute and three an hour per address).
+- Accounts that only use Google sign-in have no password, so no code is sent for them.
+- Resetting also confirms the email address (the person just proved they can read that mailbox), so an account that never finished sign-up can be rescued this way.
 
 **Why you may not receive email:** with `EMAIL_BACKEND=console` the message is only printed in the API's log. To send real email use SMTP.
 Example with a Gmail account (fine for development and small projects, not for large volumes):

@@ -69,6 +69,18 @@ def hash_code(secret_key: str, user_id: int, code: str) -> str:
     return hmac.new(secret_key.encode(), f"{user_id}:{code}".encode(), hashlib.sha256).hexdigest()
 
 
+def new_reset_code() -> str:
+    """A random 6-digit code for "forgot password" (longer than the 4-digit
+    sign-up code because a stolen reset takes over a whole account)."""
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+
+def hash_reset_code(secret_key: str, user_id: int, code: str) -> str:
+    """Keyed hash of a reset code. The "reset:" prefix keeps it different from a
+    sign-up code hash, so one kind of code can never match the other."""
+    return hmac.new(secret_key.encode(), f"reset:{user_id}:{code}".encode(), hashlib.sha256).hexdigest()
+
+
 def hash_token(token: str) -> str:
     """SHA-256 of a token. Tokens are random, so a plain fast hash is enough
     (unlike passwords there is nothing to guess); only the hash is stored, so

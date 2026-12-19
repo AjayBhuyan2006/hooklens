@@ -184,6 +184,10 @@ class Settings(BaseSettings):
     # before another code may be requested.
     email_code_minutes: int = Field(default=10, ge=1, le=60)
     email_code_max_attempts: int = Field(default=5, ge=1, le=10)
+    # "Forgot password" codes have 6 digits (a stolen reset hands over a whole
+    # account, so they are harder to guess than the 4-digit sign-up codes).
+    password_reset_minutes: int = Field(default=10, ge=1, le=60)
+    password_reset_max_attempts: int = Field(default=5, ge=1, le=10)
     # Ask DNS whether the email's domain can receive mail (rejects "a@nonexistent-domain.xyz").
     email_check_deliverability: bool = True
 
@@ -215,6 +219,11 @@ class Settings(BaseSettings):
     rate_limit_resend_cooldown: str = "1/60"
     rate_limit_verify_ip: str = "30/300"
     rate_limit_verify_email: str = "10/900"
+    rate_limit_forgot_ip: str = "10/3600"
+    rate_limit_forgot_email: str = "3/3600"
+    rate_limit_forgot_cooldown: str = "1/60"
+    rate_limit_reset_ip: str = "30/300"
+    rate_limit_reset_email: str = "10/900"
     rate_limit_google_ip: str = "30/300"
     rate_limit_webhook: str = "120/60"
     rate_limit_replay: str = "10/60"
@@ -229,6 +238,11 @@ class Settings(BaseSettings):
         "rate_limit_resend_cooldown",
         "rate_limit_verify_ip",
         "rate_limit_verify_email",
+        "rate_limit_forgot_ip",
+        "rate_limit_forgot_email",
+        "rate_limit_forgot_cooldown",
+        "rate_limit_reset_ip",
+        "rate_limit_reset_email",
         "rate_limit_google_ip",
         "rate_limit_webhook",
         "rate_limit_replay",
