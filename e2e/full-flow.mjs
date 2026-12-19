@@ -1,5 +1,5 @@
 // End-to-end check of the whole product through a real browser:
-//   register -> verify email -> log in -> create hook -> webhook arrives -> capture saved ->
+//   register -> enter the emailed 4-digit code -> log in -> create hook -> webhook arrives -> capture saved ->
 //   worker forwards it -> DeliveryAttempt recorded -> view in React -> inspect headers/body ->
 //   replay -> delivery history updates -> search and analytics work.
 //
@@ -12,13 +12,13 @@ import { chromium } from 'playwright'
 
 const DASHBOARD = process.env.E2E_DASHBOARD_URL ?? 'http://localhost:5173'
 const API = process.env.E2E_API_URL ?? 'http://localhost:8000'
-const API_LOG = process.env.E2E_API_LOG // file where the API (EMAIL_BACKEND=console) prints the verification link
+const API_LOG = process.env.E2E_API_LOG // file where the API (EMAIL_BACKEND=console) prints the verification code
 const RECEIVER_PORT = Number(process.env.E2E_RECEIVER_PORT ?? 9001)
 const EMAIL = `e2e-${Date.now()}@example.com`
 const PASSWORD = 'e2e long test password'
 
 if (!API_LOG) {
-  console.error('Set E2E_API_LOG to the file the API writes its log to (needed to read the email link).')
+  console.error('Set E2E_API_LOG to the file the API writes its log to (needed to read the emailed code).')
   process.exit(2)
 }
 
@@ -53,26 +53,21 @@ try {
   await page.getByLabel('Password', { exact: true }).fill(PASSWORD)
   await page.getByLabel('Repeat password').fill(PASSWORD)
   await page.getByRole('button', { name: 'Create account' }).click()
-  await page.getByText(/check your email/i).first().waitFor()
-  check('registration asks to confirm the email', true)
+  await page.getByRole('heading', { name: 'Check your email' }).waitFor()
+  check('registration asks for the 4-digit code', true)
 
-  let token = null
-  for (let i = 0; i < 20 && !token; i++) {
-    const found = [...readFileSync(API_LOG, 'utf8').matchAll(/verify-email\?token=([A-Za-z0-9_-]+)/g)]
-    token = found.at(-1)?.[1] ?? null
-    if (!token) await page.waitForTimeout(500)
+  // The API prints the email (EMAIL_BACKEND=console): "Your verification code is: 1234"
+  let code = null
+  for (let i = 0; i < 20 && !code; i++) {
+    const found = [...readFileSync(API_LOG, 'utf8').matchAll(/Your verification code is: (\d{4})/g)]
+    code = found.at(-1)?.[1] ?? null
+    if (!code) await page.waitForTimeout(500)
   }
-  check('verification link was emailed', Boolean(token))
-  await page.goto(`${DASHBOARD}/verify-email?token=${token}`)
-  await page.getByText(/confirmed|verified/i).first().waitFor()
-
-  // 3. Log in
-  await page.goto(`${DASHBOARD}/login`)
-  await page.getByLabel('Email').fill(EMAIL)
-  await page.getByLabel('Password').fill(PASSWORD)
-  await page.getByRole('button', { name: 'Sign in' }).click()
+  check('a 4-digit code was emailed', Boolean(code))
+  await page.getByLabel('4-digit code').fill(code)
+  await page.getByRole('button', { name: 'Verify email' }).click()
   await page.waitForURL(`${DASHBOARD}/`)
-  check('login reaches the dashboard', true)
+  check('the code confirms the email and opens the dashboard without a second login', true)
 
   // 4. Create a hook that relays to the local destination (through the UI)
   await page.goto(`${DASHBOARD}/hooks`)

@@ -59,8 +59,8 @@ def _start_session(response: Response, request: Request, session, user: User, se
 
 
 def _send_verification(session, user: User, settings, background: BackgroundTasks) -> None:
-    token = verification_service.create_token(session, user, settings)
-    background.add_task(email_service.send_verification_email, settings, to=user.email, token=token)
+    code = verification_service.create_code(session, user, settings)
+    background.add_task(email_service.send_verification_email, settings, to=user.email, code=code)
 
 
 # --------------------------------------------------------------------------
@@ -76,8 +76,8 @@ def register(
     settings: SettingsDep,
     background: BackgroundTasks,
 ) -> RegisterResponse:
-    """Create an account and email a verification link. Nobody is signed in
-    until the address has been confirmed."""
+    """Create an account and email a 4-digit verification code. Nobody is signed in
+    until the address has been confirmed with that code."""
     rate_limiter.enforce(session, settings, "register_ip", client_ip(request, settings))
     try:
         # Syntax is already checked. This also asks DNS whether the domain can
@@ -99,17 +99,31 @@ def register(
 
 
 @router.post("/verify-email", response_model=UserRead)
-def verify_email(payload: VerifyEmailRequest, request: Request, session: SessionDep, settings: SettingsDep) -> UserRead:
-    """Called by the dashboard's /verify-email page with the token from the link.
-    It is a POST so that mail scanners and link previewers, which only GET
-    links, cannot use up the token."""
+def verify_email(
+    payload: VerifyEmailRequest,
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    settings: SettingsDep,
+) -> UserRead:
+    """Confirm an address with the 4-digit code from the email and sign the person
+    in, so they land on the dashboard without typing the password again.
+
+    Wrong, expired and used-up codes (and unknown addresses) all get the same
+    answer. A session is only ever started by the code that FIRST confirms an
+    account (verify refuses a verified account), so a code can never be used to
+    sign in to an established account."""
+    email = auth_service.normalize_email(payload.email)
     rate_limiter.enforce(session, settings, "verify_ip", client_ip(request, settings))
+    rate_limiter.enforce(session, settings, "verify_email", rate_limiter.hashed(email))
+    user = user_repository.get_by_email(session, email)
     try:
-        user = verification_service.verify(session, payload.token)
-    except verification_service.ExpiredVerificationTokenError:
-        raise ApiProblem(400, "This link has expired. Request a new one.", "token_expired") from None
-    except verification_service.InvalidVerificationTokenError:
-        raise ApiProblem(400, "This link is not valid or was already used.", "invalid_token") from None
+        user = verification_service.verify(session, user, payload.code, settings)
+    except verification_service.InvalidVerificationCodeError:
+        raise ApiProblem(
+            400, "That code is not correct, or it has expired. Check the email or ask for a new code.", "invalid_code"
+        ) from None
+    _start_session(response, request, session, user, settings)
     return user_read(user)
 
 
@@ -121,16 +135,17 @@ def resend_verification(
     settings: SettingsDep,
     background: BackgroundTasks,
 ) -> dict:
-    """Send a new link. The answer is the same whether or not the address has an
-    account (so this cannot be used to find out who is registered)."""
+    """Send a new code. The answer is the same whether or not the address has an
+    account (so this cannot be used to find out who is registered). One code per
+    minute and three per hour for each address, whether or not it exists."""
+    email_key = rate_limiter.hashed(auth_service.normalize_email(payload.email))
     rate_limiter.enforce(session, settings, "resend_ip", client_ip(request, settings))
-    rate_limiter.enforce(
-        session, settings, "resend_email", rate_limiter.hashed(auth_service.normalize_email(payload.email))
-    )
+    rate_limiter.enforce(session, settings, "resend_cooldown", email_key)
+    rate_limiter.enforce(session, settings, "resend_email", email_key)
     user = user_repository.get_by_email(session, auth_service.normalize_email(payload.email))
     if user and user.is_active and user.password_hash and not user.email_verified:
         _send_verification(session, user, settings, background)
-    return {"detail": "If this address has an unverified account, a new link is on its way."}
+    return {"detail": "If this address has an unverified account, a new code is on its way."}
 
 
 @router.post("/login", response_model=UserRead)
@@ -150,7 +165,7 @@ def login(
         user = auth_service.authenticate(session, email=payload.email, password=payload.password)
     except auth_service.EmailNotVerifiedError:
         raise ApiProblem(
-            403, "Confirm your email address first. Check your inbox for the link.", "email_not_verified"
+            403, "Confirm your email address first. Enter the 4-digit code we emailed you.", "email_not_verified"
         ) from None
     if user is None:
         # The same answer for an unknown email, a wrong password and a disabled account.

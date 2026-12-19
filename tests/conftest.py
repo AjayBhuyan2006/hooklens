@@ -179,23 +179,41 @@ def database_engine() -> Engine:
     return engine
 
 
-def verification_token_for(email: str) -> str:
-    """The token in the newest verification email sent to `email` (test mailbox)."""
+def verification_code_for(email: str) -> str:
+    """The 4-digit code in the newest verification email sent to `email` (test mailbox)."""
+    import re
+
     from app.services import email_service
 
     for message in reversed(email_service.OUTBOX):
         if message.to == email.strip().lower():
-            return message.text.split("verify-email?token=")[1].split()[0]
+            found = re.search(r"verification code is: (\d{4})", message.text)
+            assert found, message.text
+            return found.group(1)
     raise AssertionError(f"no verification email for {email}")
 
 
+def verify_payload(email: str, code: str | None = None) -> dict:
+    """The JSON body for /api/auth/verify-email (the newest emailed code unless one is given)."""
+    return {"email": email, "code": code or verification_code_for(email)}
+
+
 def sign_in(test_client: TestClient, email: str, password: str = OWNER_PASSWORD) -> dict:
-    """Register, confirm the email with the emailed link, and sign in (as a
+    """Register, confirm the email with the emailed code, and sign in (as a
     person would). Returns the user."""
     response = test_client.post("/api/auth/register", json={"email": email, "password": password})
     assert response.status_code == 201, response.text
-    verified = test_client.post("/api/auth/verify-email", json={"token": verification_token_for(email)})
+    verified = test_client.post("/api/auth/verify-email", json=verify_payload(email))
     assert verified.status_code == 200, verified.text
+    # Confirming the code already signed this client in. Drop that first session
+    # so the explicit login below is the only one (tests that count sessions or
+    # logins rely on that).
+    with get_engine().begin() as connection:
+        connection.execute(
+            text("DELETE FROM auth_sessions WHERE user_id IN (SELECT id FROM users WHERE email = :email)"),
+            {"email": email.strip().lower()},
+        )
+    test_client.cookies.clear()
     login = test_client.post("/api/auth/login", json={"email": email, "password": password})
     assert login.status_code == 200, login.text
     return login.json()

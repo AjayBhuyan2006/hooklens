@@ -34,10 +34,10 @@ def user_row(engine: Engine, email: str) -> User:
 
 def verified_login(client: TestClient, email: str = "a@example.com"):
     """Register, confirm the email and return the LOGIN response."""
-    from tests.conftest import verification_token_for
+    from tests.conftest import verify_payload
 
     assert client.post(REGISTER, json={"email": email, "password": OWNER_PASSWORD}).status_code == 201
-    client.post("/api/auth/verify-email", json={"token": verification_token_for(email)})
+    client.post("/api/auth/verify-email", json=verify_payload(email))
     return client.post(LOGIN, json={"email": email, "password": OWNER_PASSWORD})
 
 
@@ -323,11 +323,11 @@ def test_login_does_not_log_the_password_or_the_token(
     anonymous_client: TestClient, caplog: pytest.LogCaptureFixture
 ) -> None:
     with caplog.at_level(logging.DEBUG):
-        from tests.conftest import verification_token_for
+        from tests.conftest import verify_payload
 
         anonymous_client.post(REGISTER, json={"email": "log@example.com", "password": "a very secret phrase"})
-        link_token = verification_token_for("log@example.com")
-        anonymous_client.post("/api/auth/verify-email", json={"token": link_token})
+        payload = verify_payload("log@example.com")
+        anonymous_client.post("/api/auth/verify-email", json=payload)
         anonymous_client.post(LOGIN, json={"email": "log@example.com", "password": "a very secret phrase"})
         anonymous_client.post(LOGIN, json={"email": "log@example.com", "password": "bad guess 123456"})
         token = anonymous_client.cookies.get("hooklens_session")
@@ -335,4 +335,5 @@ def test_login_does_not_log_the_password_or_the_token(
     assert "a very secret phrase" not in caplog.text
     assert "bad guess 123456" not in caplog.text
     assert token and token not in caplog.text
-    assert link_token not in caplog.text and "log@example.com" not in caplog.text
+    # (the code itself is only 4 digits, so look for the sentence that carries it)
+    assert "verification code is" not in caplog.text and "log@example.com" not in caplog.text

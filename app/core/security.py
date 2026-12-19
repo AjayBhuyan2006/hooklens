@@ -8,6 +8,7 @@ tokens, so they can be revoked and can slide.
 """
 
 import hashlib
+import hmac
 import secrets
 from datetime import UTC, datetime, timedelta
 
@@ -52,6 +53,20 @@ DUMMY_HASH = hash_password("this is not a real password")
 def new_token() -> str:
     """A random token with 256 bits of entropy, safe to put in a cookie or URL."""
     return secrets.token_urlsafe(32)
+
+
+def new_code() -> str:
+    """A random 4-digit code ("0042" is possible), from the operating system's
+    secure random source."""
+    return f"{secrets.randbelow(10_000):04d}"
+
+
+def hash_code(secret_key: str, user_id: int, code: str) -> str:
+    """Keyed hash of a short code. A code has only 10,000 possible values, so a
+    plain hash could be reversed in a blink by anyone who copied the database.
+    Keying it with the server's secret (and the user id) means a database copy
+    alone is not enough; the real protection is the limit on wrong guesses."""
+    return hmac.new(secret_key.encode(), f"{user_id}:{code}".encode(), hashlib.sha256).hexdigest()
 
 
 def hash_token(token: str) -> str:

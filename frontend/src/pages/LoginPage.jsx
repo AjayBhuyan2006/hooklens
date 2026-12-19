@@ -6,7 +6,6 @@ import { TextField } from '../components/ui/Fields'
 import { useAuth } from '../hooks/useAuth'
 import { useProviders } from '../hooks/useProviders'
 import AuthLayout from '../layouts/AuthLayout'
-import * as authService from '../services/authService'
 import { SESSION_EXPIRED_MESSAGE, googleErrorMessage } from '../utils/authMessages'
 import { safeRedirectPath } from '../utils/redirect'
 import { validateEmail } from '../utils/validation'
@@ -21,7 +20,6 @@ export default function LoginPage() {
   const [formError, setFormError] = useState(null)
   const [submitting, setSubmitting] = useState(false)
   const [unverified, setUnverified] = useState(false)
-  const [resend, setResend] = useState('idle') // idle | sending | sent | failed
   const [searchParams] = useSearchParams()
   const providers = useProviders()
   // Why Google sign-in sent the person back here (see GOOGLE_ERRORS).
@@ -40,7 +38,6 @@ export default function LoginPage() {
     setErrors(found)
     setFormError(null)
     setUnverified(false)
-    setResend('idle')
     if (Object.keys(found).length > 0) return
 
     setSubmitting(true)
@@ -55,16 +52,6 @@ export default function LoginPage() {
       setPassword('')
     } finally {
       setSubmitting(false)
-    }
-  }
-
-  async function resendLink() {
-    setResend('sending')
-    try {
-      await authService.resendVerification(email.trim())
-      setResend('sent')
-    } catch {
-      setResend('failed')
     }
   }
 
@@ -125,17 +112,14 @@ export default function LoginPage() {
         )}
         {unverified && (
           <div className="rounded-md border border-line bg-raised px-3 py-2 text-sm text-ink-soft">
-            {resend === 'sent' ? (
-              <p role="status">A new link is on its way. Check your inbox (and spam folder).</p>
-            ) : (
-              <>
-                <p>Did not get the email?</p>
-                <Button size="sm" className="mt-2" loading={resend === 'sending'} onClick={resendLink}>
-                  Send a new link
-                </Button>
-                {resend === 'failed' && <p className="mt-2 text-danger">Could not send it. Try again in a moment.</p>}
-              </>
-            )}
+            <p>We emailed a 4-digit code to this address.</p>
+            <Button
+              size="sm"
+              className="mt-2"
+              onClick={() => navigate('/verify-email', { state: { email: email.trim() } })}
+            >
+              Enter the code
+            </Button>
           </div>
         )}
         <Button type="submit" variant="primary" loading={submitting} className="w-full">

@@ -1,122 +1,161 @@
 import { useEffect, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import CodeInput from '../components/auth/CodeInput'
 import Button from '../components/ui/Button'
 import { TextField } from '../components/ui/Fields'
+import { useAuth } from '../hooks/useAuth'
 import AuthLayout from '../layouts/AuthLayout'
 import * as authService from '../services/authService'
 import { validateEmail } from '../utils/validation'
 
+/** Seconds before another code may be requested (the server enforces it too). */
+export const RESEND_PAUSE_SECONDS = 60
+
 /**
- * The page the emailed link opens: /verify-email?token=...
- * The token is sent to the API in a POST body (never a GET), so mail scanners
- * that pre-open links cannot use it up.
+ * Step 2 of registration: type the 4-digit code that was emailed. The right code
+ * confirms the address and signs the person in (they land on the dashboard).
+ *
+ * The address comes from the page that sent the person here (router state: the
+ * registration form or the login form). Without it (for example after a page
+ * reload) the person is asked for it first.
  */
 export default function VerifyEmailPage() {
+  const location = useLocation()
+  const navigate = useNavigate()
+  const { verifyEmail } = useAuth()
   const [searchParams] = useSearchParams()
-  const token = searchParams.get('token')
-  const [state, setState] = useState(token ? { status: 'checking' } : { status: 'failed', code: 'invalid_token' })
-  const [email, setEmail] = useState('')
+  const startEmail = location.state?.email ?? searchParams.get('email') ?? ''
+  // A code was emailed a moment ago when we come from the registration form.
+  const justSent = Boolean(location.state?.codeSent)
+
+  const [email, setEmail] = useState(startEmail)
+  const [askingForEmail, setAskingForEmail] = useState(!startEmail)
   const [emailError, setEmailError] = useState(null)
-  const [resend, setResend] = useState('idle') // idle | sending | sent | failed
+  const [code, setCode] = useState('')
+  const [codeError, setCodeError] = useState(null)
+  const [verifying, setVerifying] = useState(false)
+  const [resend, setResend] = useState('idle') // idle | sending | sent | failed | wait
+  const [pause, setPause] = useState(justSent ? RESEND_PAUSE_SECONDS : 0)
 
+  const counting = pause > 0
   useEffect(() => {
-    if (!token) return undefined
-    let cancelled = false
-    authService.verifyEmail(token).then(
-      () => {
-        if (!cancelled) setState({ status: 'done' })
-      },
-      (error) => {
-        if (!cancelled) setState({ status: 'failed', code: error?.code, message: error?.message, network: error?.status == null })
-      },
-    )
-    return () => {
-      cancelled = true
-    }
-  }, [token])
+    if (!counting) return undefined
+    const timer = setInterval(() => setPause((seconds) => Math.max(0, seconds - 1)), 1000)
+    return () => clearInterval(timer)
+  }, [counting])
 
-  async function resendLink(event) {
+  function continueWithEmail(event) {
     event.preventDefault()
     const problem = validateEmail(email)
     setEmailError(problem)
-    if (problem) return
-    setResend('sending')
-    try {
-      await authService.resendVerification(email.trim())
-      setResend('sent')
-    } catch {
-      setResend('failed')
+    if (!problem) {
+      setEmail(email.trim())
+      setAskingForEmail(false)
     }
   }
 
-  if (state.status === 'checking') {
+  async function submitCode(event) {
+    event.preventDefault()
+    if (!/^\d{4}$/.test(code)) {
+      setCodeError('Enter the 4 digits from the email.')
+      return
+    }
+    setCodeError(null)
+    setVerifying(true)
+    try {
+      await verifyEmail({ email, code })
+      navigate('/', { replace: true }) // confirmed and signed in: straight to the dashboard
+    } catch (caught) {
+      setCodeError(caught?.message ?? 'Could not check the code. Try again.')
+      setCode('')
+    } finally {
+      setVerifying(false)
+    }
+  }
+
+  async function sendNewCode() {
+    setResend('sending')
+    setCodeError(null)
+    try {
+      await authService.resendVerification(email)
+      setResend('sent')
+      setCode('')
+      setPause(RESEND_PAUSE_SECONDS)
+    } catch (caught) {
+      setResend(caught?.status === 429 ? 'wait' : 'failed')
+    }
+  }
+
+  const footer = (
+    <>
+      Already confirmed?{' '}
+      <Link to="/login" className="text-accent hover:text-accent-strong">
+        Sign in
+      </Link>
+    </>
+  )
+
+  if (askingForEmail) {
     return (
-      <AuthLayout title="Confirming your email">
-        <p role="status" className="text-sm text-mute">
-          Checking your link…
-        </p>
+      <AuthLayout
+        title="Confirm your email"
+        subtitle="Enter the address you registered with and we will ask for the code we sent to it."
+        footer={footer}
+      >
+        <form onSubmit={continueWithEmail} noValidate className="space-y-4">
+          <TextField
+            label="Email"
+            type="email"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            error={emailError}
+            autoComplete="username"
+            spellCheck={false}
+            data-autofocus
+          />
+          <Button type="submit" variant="primary" className="w-full">
+            Continue
+          </Button>
+        </form>
       </AuthLayout>
     )
   }
-
-  if (state.status === 'done') {
-    return (
-      <AuthLayout title="Email confirmed" subtitle="Your address is verified. You can sign in now.">
-        <Link
-          to="/login"
-          className="inline-flex h-9 w-full items-center justify-center rounded-md bg-accent text-sm font-medium text-accent-ink hover:bg-accent-strong"
-        >
-          Go to sign in
-        </Link>
-      </AuthLayout>
-    )
-  }
-
-  const expired = state.code === 'token_expired'
-  const heading = expired ? 'This link has expired' : state.network ? 'Could not confirm your email' : 'This link does not work'
-  const explanation = state.network
-    ? state.message
-    : expired
-      ? 'Confirmation links work for a limited time. Enter your email and we will send a new one.'
-      : 'It may have been used already, or replaced by a newer link. Enter your email and we will send a new one.'
 
   return (
     <AuthLayout
-      title={heading}
-      subtitle={explanation}
-      footer={
-        <>
-          Already confirmed?{' '}
-          <Link to="/login" className="text-accent hover:text-accent-strong">
-            Sign in
-          </Link>
-        </>
-      }
+      title="Check your email"
+      subtitle={`We sent a 4-digit verification code to ${email}. Enter it below to finish creating your account.`}
+      footer={footer}
     >
-      {resend === 'sent' ? (
-        <p role="status" className="text-sm text-ink-soft">
-          If that address has an unconfirmed account, a new link is on its way.
-        </p>
-      ) : (
-        !state.network && (
-          <form onSubmit={resendLink} noValidate className="space-y-4">
-            <TextField
-              label="Email"
-              type="email"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              error={emailError}
-              autoComplete="username"
-              spellCheck={false}
-              disabled={resend === 'sending'}
-            />
-            {resend === 'failed' && <p role="alert" className="text-sm text-danger">Could not send it. Try again in a moment.</p>}
-            <Button type="submit" variant="primary" loading={resend === 'sending'} className="w-full">
-              Send a new link
-            </Button>
-          </form>
-        )
-      )}
+      <form onSubmit={submitCode} noValidate className="space-y-4">
+        <CodeInput value={code} onChange={setCode} error={codeError} disabled={verifying} />
+        <Button type="submit" variant="primary" loading={verifying} className="w-full">
+          Verify email
+        </Button>
+      </form>
+
+      <p className="mt-4 text-sm leading-5 text-mute">
+        The code expires after 10 minutes. If nothing arrives, check your spam folder.
+      </p>
+      <Button className="mt-3 w-full" loading={resend === 'sending'} disabled={pause > 0} onClick={sendNewCode}>
+        {pause > 0 ? `Send a new code in ${pause}s` : 'Send a new code'}
+      </Button>
+      <p role="status" className="mt-3 text-sm text-ink-soft">
+        {resend === 'sent' && 'A new code is on its way. The older code no longer works.'}
+        {resend === 'wait' && 'Please wait a little before asking for another code.'}
+        {resend === 'failed' && 'Could not send it. Try again in a moment.'}
+      </p>
+      <button
+        type="button"
+        onClick={() => {
+          setAskingForEmail(true)
+          setCode('')
+          setCodeError(null)
+        }}
+        className="mt-1 text-sm text-mute underline-offset-2 hover:text-ink hover:underline"
+      >
+        Wrong address?
+      </button>
     </AuthLayout>
   )
 }

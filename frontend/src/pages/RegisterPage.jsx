@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, Navigate } from 'react-router-dom'
+import { Link, Navigate, useNavigate } from 'react-router-dom'
 import Button from '../components/ui/Button'
 import GoogleButton, { OrDivider } from '../components/auth/GoogleButton'
 import { TextField } from '../components/ui/Fields'
@@ -7,11 +7,11 @@ import { useAuth } from '../hooks/useAuth'
 import { useProviders } from '../hooks/useProviders'
 import AuthLayout from '../layouts/AuthLayout'
 import { ApiError } from '../services/api'
-import * as authService from '../services/authService'
 import { PASSWORD_MIN_LENGTH, validateEmail, validateNewPassword } from '../utils/validation'
 
 export default function RegisterPage() {
   const { status, register } = useAuth()
+  const navigate = useNavigate()
   const providers = useProviders()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -19,8 +19,6 @@ export default function RegisterPage() {
   const [errors, setErrors] = useState({})
   const [formError, setFormError] = useState(null)
   const [submitting, setSubmitting] = useState(false)
-  const [sentTo, setSentTo] = useState(null) // set once the confirmation email is on its way
-  const [resend, setResend] = useState('idle') // idle | sending | sent | failed
 
   if (status === 'authenticated') return <Navigate to="/" replace />
 
@@ -39,7 +37,8 @@ export default function RegisterPage() {
     setSubmitting(true)
     try {
       const result = await register({ email: email.trim(), password })
-      setSentTo(result?.email ?? email.trim())
+      // Step 2: type the code that was just emailed.
+      navigate('/verify-email', { replace: true, state: { email: result?.email ?? email.trim(), codeSent: true } })
     } catch (caught) {
       if (caught instanceof ApiError && Object.keys(caught.fieldErrors).length > 0) {
         setErrors(caught.fieldErrors)
@@ -49,44 +48,6 @@ export default function RegisterPage() {
     } finally {
       setSubmitting(false)
     }
-  }
-
-  async function resendLink() {
-    setResend('sending')
-    try {
-      await authService.resendVerification(sentTo)
-      setResend('sent')
-    } catch {
-      setResend('failed')
-    }
-  }
-
-  if (sentTo) {
-    return (
-      <AuthLayout
-        title="Check your email"
-        subtitle={`We sent a confirmation link to ${sentTo}. Open it to finish creating your account.`}
-        footer={
-          <>
-            Confirmed it?{' '}
-            <Link to="/login" className="text-accent hover:text-accent-strong">
-              Sign in
-            </Link>
-          </>
-        }
-      >
-        <p className="text-sm leading-5 text-mute">
-          The link works once and expires after a day. If nothing arrives in a few minutes, check your spam folder.
-        </p>
-        <Button className="mt-4 w-full" loading={resend === 'sending'} onClick={resendLink}>
-          Send a new link
-        </Button>
-        <p role="status" className="mt-3 text-sm text-ink-soft">
-          {resend === 'sent' && 'A new link is on its way. The older link no longer works.'}
-          {resend === 'failed' && 'Could not send it. Try again in a moment.'}
-        </p>
-      </AuthLayout>
-    )
   }
 
   return (

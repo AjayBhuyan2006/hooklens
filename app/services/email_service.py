@@ -1,11 +1,11 @@
-"""Sending email (only the verification link at the moment).
+"""Sending email (only the verification code at the moment).
 
 Three backends, chosen with EMAIL_BACKEND:
 
 * smtp     a real mail server (SMTP_HOST, SMTP_USERNAME...). Use this in production.
-* console  prints the message, INCLUDING the link, to the API's terminal. For
+* console  prints the message, INCLUDING the code, to the API's terminal. For
            development without a mail server only: anyone who can read the log
-           could use the links, so never use it where logs are shared.
+           could use the codes, so never use it where logs are shared.
 * memory   keeps messages in a list. For tests.
 """
 
@@ -14,7 +14,6 @@ import smtplib
 import ssl
 from dataclasses import dataclass
 from email.message import EmailMessage
-from urllib.parse import quote
 
 from app.core.config import Settings
 
@@ -32,27 +31,23 @@ class Outgoing:
 OUTBOX: list[Outgoing] = []
 
 
-def verification_link(settings: Settings, token: str) -> str:
-    return f"{settings.frontend_base_url.rstrip('/')}/verify-email?token={quote(token)}"
-
-
-def send_verification_email(settings: Settings, *, to: str, token: str) -> None:
-    link = verification_link(settings, token)
-    hours = settings.email_verification_hours
+def send_verification_email(settings: Settings, *, to: str, code: str) -> None:
+    minutes = settings.email_code_minutes
     text = (
         "Welcome to HookLens.\n\n"
-        "Confirm that this email address is yours by opening this link:\n\n"
-        f"{link}\n\n"
-        f"The link works once and expires in {hours} hours. "
+        f"Your verification code is: {code}\n\n"
+        "Enter it on the HookLens page to confirm that this email address is yours.\n"
+        f"The code works once and expires in {minutes} minutes. "
+        "Never share it with anyone.\n\n"
         "If you did not create a HookLens account you can ignore this message.\n"
     )
-    deliver(settings, Outgoing(to=to, subject="Confirm your HookLens email address", text=text))
+    deliver(settings, Outgoing(to=to, subject=f"{code} is your HookLens verification code", text=text))
 
 
 def deliver(settings: Settings, message: Outgoing) -> None:
     """Send one message. Never raises: a mail problem must not break the request
-    that triggered it (the user can ask for a new link). The log line names the
-    backend and the error type, never the address or the link."""
+    that triggered it (the user can ask for a new code). The log line names the
+    backend and the error type, never the address or the code."""
     try:
         if settings.email_backend == "memory":
             OUTBOX.append(message)

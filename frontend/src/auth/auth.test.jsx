@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -255,7 +255,8 @@ describe('registration', () => {
     await user.click(screen.getByRole('button', { name: 'Create account' }))
 
     expect(await screen.findByRole('heading', { name: 'Check your email' })).toBeInTheDocument()
-    expect(screen.getByText(/sam@example\.com/)).toBeInTheDocument()
+    expect(screen.getByTestId('where')).toHaveTextContent('/verify-email') // step 2: type the code
+    expect(screen.getByText(/4-digit verification code to sam@example\.com/)).toBeInTheDocument()
     expect(screen.queryByText('Overview page')).not.toBeInTheDocument()
     expect(authService.register).toHaveBeenCalledWith({
       email: 'sam@example.com',
@@ -263,22 +264,33 @@ describe('registration', () => {
     })
   })
 
-  it('can ask for a new confirmation link from the check-your-email screen', async () => {
-    authService.getCurrentUser.mockRejectedValue(NOT_SIGNED_IN)
-    authService.register.mockResolvedValue({ email: 'sam@example.com', verification_required: true })
-    authService.resendVerification.mockResolvedValue({})
-    const user = userEvent.setup()
-    renderApp('/register')
-    await screen.findByRole('heading', { name: 'Create your account' })
-    await user.type(screen.getByLabelText('Email'), 'sam@example.com')
-    await user.type(screen.getByLabelText('Password'), 'long enough password')
-    await user.type(screen.getByLabelText('Repeat password'), 'long enough password')
-    await user.click(screen.getByRole('button', { name: 'Create account' }))
+  it('waits a minute before offering a new code, then asks for one', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      authService.getCurrentUser.mockRejectedValue(NOT_SIGNED_IN)
+      authService.register.mockResolvedValue({ email: 'sam@example.com', verification_required: true })
+      authService.resendVerification.mockResolvedValue({})
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      renderApp('/register')
+      await screen.findByRole('heading', { name: 'Create your account' })
+      await user.type(screen.getByLabelText('Email'), 'sam@example.com')
+      await user.type(screen.getByLabelText('Password'), 'long enough password')
+      await user.type(screen.getByLabelText('Repeat password'), 'long enough password')
+      await user.click(screen.getByRole('button', { name: 'Create account' }))
 
-    await user.click(await screen.findByRole('button', { name: 'Send a new link' }))
+      const waiting = await screen.findByRole('button', { name: /Send a new code in \d+s/ })
+      expect(waiting).toBeDisabled()
 
-    expect(authService.resendVerification).toHaveBeenCalledWith('sam@example.com')
-    expect(await screen.findByText(/new link is on its way/i)).toBeInTheDocument()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(61_000)
+      })
+      await user.click(screen.getByRole('button', { name: 'Send a new code' }))
+
+      expect(authService.resendVerification).toHaveBeenCalledWith('sam@example.com')
+      expect(await screen.findByText(/new code is on its way/i)).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('shows the server message when the email is taken', async () => {
@@ -336,15 +348,14 @@ describe('email confirmation on login', () => {
     await user.click(screen.getByRole('button', { name: 'Sign in' }))
   }
 
-  it('explains an unconfirmed account and offers a new link', async () => {
+  it('explains an unconfirmed account and takes the person to the code screen', async () => {
     authService.getCurrentUser.mockRejectedValue(NOT_SIGNED_IN)
     authService.login.mockRejectedValue(
-      new ApiError('Confirm your email address first. Check your inbox for the link.', {
+      new ApiError('Confirm your email address first. Enter the 4-digit code we emailed you.', {
         status: 403,
         code: 'email_not_verified',
       }),
     )
-    authService.resendVerification.mockResolvedValue({})
     const user = userEvent.setup()
     renderApp('/login')
     await screen.findByRole('heading', { name: 'Sign in' })
@@ -352,12 +363,15 @@ describe('email confirmation on login', () => {
     await submitLogin(user)
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/confirm your email address first/i)
-    await user.click(screen.getByRole('button', { name: 'Send a new link' }))
-    expect(authService.resendVerification).toHaveBeenCalledWith('sam@example.com')
-    expect(await screen.findByText(/new link is on its way/i)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Enter the code' }))
+
+    expect(await screen.findByRole('heading', { name: 'Check your email' })).toBeInTheDocument()
+    expect(screen.getByTestId('where')).toHaveTextContent('/verify-email')
+    expect(screen.getByText(/sam@example\.com/)).toBeInTheDocument()
+    expect(authService.resendVerification).not.toHaveBeenCalled() // nothing is sent until asked
   })
 
-  it('does not offer a new link for an ordinary wrong password', async () => {
+  it('does not offer the code screen for an ordinary wrong password', async () => {
     authService.getCurrentUser.mockRejectedValue(NOT_SIGNED_IN)
     authService.login.mockRejectedValue(new ApiError('Incorrect email or password', { status: 401 }))
     const user = userEvent.setup()
@@ -367,7 +381,7 @@ describe('email confirmation on login', () => {
     await submitLogin(user)
 
     await screen.findByRole('alert')
-    expect(screen.queryByRole('button', { name: 'Send a new link' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Enter the code' })).not.toBeInTheDocument()
   })
 })
 
@@ -428,65 +442,139 @@ describe('Google sign-in', () => {
   })
 })
 
-describe('verify email page', () => {
-  it('confirms the address with the token from the link and offers to sign in', async () => {
+describe('verify email page (4-digit code)', () => {
+  function renderVerify(state = { email: 'sam@example.com' }) {
     authService.getCurrentUser.mockRejectedValue(NOT_SIGNED_IN)
-    authService.verifyEmail.mockResolvedValue({ email_verified: true })
-
-    renderApp('/verify-email?token=abc123')
-
-    expect(await screen.findByRole('heading', { name: 'Email confirmed' })).toBeInTheDocument()
-    expect(authService.verifyEmail).toHaveBeenCalledWith('abc123')
-    expect(screen.getByRole('link', { name: 'Go to sign in' })).toHaveAttribute('href', '/login')
-  })
-
-  it('says so when the link has expired and lets the person ask for a new one', async () => {
-    authService.getCurrentUser.mockRejectedValue(NOT_SIGNED_IN)
-    authService.verifyEmail.mockRejectedValue(
-      new ApiError('This link has expired. Request a new one.', { status: 400, code: 'token_expired' }),
+    return render(
+      <MemoryRouter initialEntries={[{ pathname: '/verify-email', state }]}>
+        <AuthProvider>
+          <Routes>
+            <Route path="verify-email" element={<VerifyEmailPage />} />
+            <Route path="login" element={<p>Login page</p>} />
+            <Route index element={<p>Overview page</p>} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
     )
-    authService.resendVerification.mockResolvedValue({})
+  }
+
+  it('sends the address and the 4 digits, then opens the dashboard signed in', async () => {
+    authService.verifyEmail.mockResolvedValue({ ...USER, email_verified: true })
     const user = userEvent.setup()
-    renderApp('/verify-email?token=old')
+    renderVerify()
+    // Nobody is signed in when the page opens; the server signs the person in
+    // when the code is accepted, so the next "who am I?" check succeeds.
+    await screen.findByLabelText('4-digit code')
+    authService.getCurrentUser.mockResolvedValue(USER)
 
-    expect(await screen.findByRole('heading', { name: 'This link has expired' })).toBeInTheDocument()
-    await user.type(screen.getByLabelText('Email'), 'sam@example.com')
-    await user.click(screen.getByRole('button', { name: 'Send a new link' }))
+    await user.type(screen.getByLabelText('4-digit code'), '0427')
+    await user.click(screen.getByRole('button', { name: 'Verify email' }))
 
-    expect(authService.resendVerification).toHaveBeenCalledWith('sam@example.com')
-    expect(await screen.findByRole('status')).toHaveTextContent(/new link is on its way/i)
+    expect(await screen.findByText('Overview page')).toBeInTheDocument()
+    expect(authService.verifyEmail).toHaveBeenCalledWith({ email: 'sam@example.com', code: '0427' })
+    expect(screen.queryByText('Login page')).not.toBeInTheDocument()
   })
 
-  it('treats an invalid or used link as not working', async () => {
-    authService.getCurrentUser.mockRejectedValue(NOT_SIGNED_IN)
-    authService.verifyEmail.mockRejectedValue(
-      new ApiError('This link is not valid or was already used.', { status: 400, code: 'invalid_token' }),
-    )
+  it('accepts only digits, at most four, and cleans up a pasted code', async () => {
+    const user = userEvent.setup()
+    renderVerify()
+    const box = await screen.findByLabelText('4-digit code')
 
-    renderApp('/verify-email?token=junk')
+    await user.type(box, 'ab12-34 567')
+    expect(box).toHaveValue('1234')
 
-    expect(await screen.findByRole('heading', { name: 'This link does not work' })).toBeInTheDocument()
+    await user.clear(box)
+    await user.click(box)
+    await user.paste('9 8 7 6 5')
+    expect(box).toHaveValue('9876')
+    expect(box).toHaveAttribute('inputmode', 'numeric')
+    expect(box).toHaveAttribute('autocomplete', 'one-time-code')
   })
 
-  it('does not call the API when the link has no token', async () => {
-    authService.getCurrentUser.mockRejectedValue(NOT_SIGNED_IN)
+  it('does not call the API until there are four digits', async () => {
+    const user = userEvent.setup()
+    renderVerify()
 
-    renderApp('/verify-email')
+    await user.type(await screen.findByLabelText('4-digit code'), '12')
+    await user.click(screen.getByRole('button', { name: 'Verify email' }))
 
-    expect(await screen.findByRole('heading', { name: 'This link does not work' })).toBeInTheDocument()
+    expect(await screen.findByText('Enter the 4 digits from the email.')).toBeInTheDocument()
     expect(authService.verifyEmail).not.toHaveBeenCalled()
   })
 
-  it('validates the email before asking for a new link', async () => {
-    authService.getCurrentUser.mockRejectedValue(NOT_SIGNED_IN)
-    authService.verifyEmail.mockRejectedValue(new ApiError('x', { status: 400, code: 'invalid_token' }))
+  it('shows the server message for a wrong or expired code and clears the box', async () => {
+    authService.verifyEmail.mockRejectedValue(
+      new ApiError('That code is not correct, or it has expired. Check the email or ask for a new code.', {
+        status: 400,
+        code: 'invalid_code',
+      }),
+    )
     const user = userEvent.setup()
-    renderApp('/verify-email?token=junk')
-    await screen.findByRole('heading', { name: 'This link does not work' })
+    renderVerify()
+    const box = await screen.findByLabelText('4-digit code')
 
-    await user.click(screen.getByRole('button', { name: 'Send a new link' }))
+    await user.type(box, '1111')
+    await user.click(screen.getByRole('button', { name: 'Verify email' }))
 
+    expect(await screen.findByRole('alert')).toHaveTextContent(/not correct, or it has expired/i)
+    expect(box).toHaveValue('')
+    expect(screen.queryByText('Overview page')).not.toBeInTheDocument()
+  })
+
+  it('says so when the server cannot be reached', async () => {
+    authService.verifyEmail.mockRejectedValue(new ApiError('Cannot reach the HookLens API.', { status: null }))
+    const user = userEvent.setup()
+    renderVerify()
+
+    await user.type(await screen.findByLabelText('4-digit code'), '1234')
+    await user.click(screen.getByRole('button', { name: 'Verify email' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/cannot reach/i)
+  })
+
+  it('lets a person who arrives from the login form ask for a new code straight away', async () => {
+    authService.resendVerification.mockResolvedValue({})
+    const user = userEvent.setup()
+    renderVerify({ email: 'sam@example.com' }) // no "code was just sent": no waiting time
+
+    await user.click(await screen.findByRole('button', { name: 'Send a new code' }))
+
+    expect(authService.resendVerification).toHaveBeenCalledWith('sam@example.com')
+    expect(await screen.findByText(/new code is on its way/i)).toBeInTheDocument()
+  })
+
+  it('asks the person to wait when the server says too many codes were requested', async () => {
+    authService.resendVerification.mockRejectedValue(new ApiError('Too many requests', { status: 429 }))
+    const user = userEvent.setup()
+    renderVerify({ email: 'sam@example.com' })
+
+    await user.click(await screen.findByRole('button', { name: 'Send a new code' }))
+
+    expect(await screen.findByText(/please wait a little/i)).toBeInTheDocument()
+  })
+
+  it('asks for the email address first when the page was opened without one', async () => {
+    const user = userEvent.setup()
+    renderVerify({})
+    expect(await screen.findByRole('heading', { name: 'Confirm your email' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
     expect(await screen.findByText('Enter your email address.')).toBeInTheDocument()
+
+    await user.type(screen.getByLabelText('Email'), 'sam@example.com')
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+
+    expect(await screen.findByLabelText('4-digit code')).toBeInTheDocument()
+    expect(screen.getByText(/sam@example\.com/)).toBeInTheDocument()
     expect(authService.resendVerification).not.toHaveBeenCalled()
+  })
+
+  it('lets the person correct the address', async () => {
+    const user = userEvent.setup()
+    renderVerify()
+
+    await user.click(await screen.findByRole('button', { name: 'Wrong address?' }))
+
+    expect(await screen.findByRole('heading', { name: 'Confirm your email' })).toBeInTheDocument()
   })
 })

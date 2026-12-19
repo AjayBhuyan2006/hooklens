@@ -80,6 +80,13 @@ export default function AuthProvider({ children }) {
     [completeSignIn],
   )
 
+  // The right 4-digit code confirms the address AND starts the session (the API
+  // sets the cookie), so the person goes straight to the dashboard.
+  const verifyEmail = useCallback(
+    async (details) => completeSignIn(await authService.verifyEmail(details)),
+    [completeSignIn],
+  )
+
   // Registering does NOT sign anybody in: the email address has to be confirmed
   // first (see VerifyEmailPage), so this only reports that the email was sent.
   const register = useCallback(async (credentials) => authService.register(credentials), [])
@@ -100,8 +107,8 @@ export default function AuthProvider({ children }) {
   }, [])
 
   const value = useMemo(
-    () => ({ ...state, login, register, logout, retry }),
-    [state, login, register, logout, retry],
+    () => ({ ...state, login, register, verifyEmail, logout, retry }),
+    [state, login, register, verifyEmail, logout, retry],
   )
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

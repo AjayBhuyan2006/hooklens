@@ -163,3 +163,50 @@ def test_the_search_migration_backfills_content_type_and_keeps_data_both_ways(da
         command.upgrade(config, "head")
         with database_engine.begin() as connection:
             connection.execute(text("DELETE FROM hooks WHERE token = 'mig-token'"))
+
+
+def test_the_code_migration_adds_the_attempt_counter_and_drops_only_unused_links(database_engine: Engine) -> None:
+    """Downgrade to before the 4-digit codes, leave an old used and an old unused link,
+    upgrade again: the counter column appears, the unused LINK is gone (it can no
+    longer be used), the used history row and the user stay."""
+    from alembic.config import Config
+    from sqlalchemy import text
+
+    from alembic import command
+    from tests.conftest import PROJECT_ROOT
+
+    config = Config(str(PROJECT_ROOT / "alembic.ini"))
+    config.attributes["configure_logger"] = False
+    command.downgrade(config, "a9c3e5b71d24")
+    try:
+        columns = {c["name"] for c in inspect(database_engine).get_columns("email_verification_tokens")}
+        assert "attempts" not in columns
+        with database_engine.begin() as connection:
+            user_id = connection.execute(
+                text(
+                    "INSERT INTO users (email, password_hash, auth_provider, email_verified, is_active, created_at) "
+                    "VALUES ('mig-code@example.com', 'x', 'password', false, true, now()) RETURNING id"
+                )
+            ).scalar_one()
+            for token_hash, used in (("a" * 64, "now()"), ("b" * 64, "NULL")):
+                connection.execute(
+                    text(
+                        "INSERT INTO email_verification_tokens (user_id, token_hash, created_at, expires_at, used_at) "
+                        f"VALUES (:u, :h, now(), now() + interval '1 day', {used})"
+                    ),
+                    {"u": user_id, "h": token_hash},
+                )
+
+        command.upgrade(config, "head")
+
+        assert "attempts" in {c["name"] for c in inspect(database_engine).get_columns("email_verification_tokens")}
+        with database_engine.connect() as connection:
+            rows = connection.execute(
+                text("SELECT token_hash, attempts FROM email_verification_tokens WHERE user_id = :u"), {"u": user_id}
+            ).all()
+            assert [(r[0], r[1]) for r in rows] == [("a" * 64, 0)]  # used row kept, unused link removed
+            assert connection.execute(text("SELECT count(*) FROM users WHERE id = :u"), {"u": user_id}).scalar_one() == 1
+    finally:
+        command.upgrade(config, "head")
+        with database_engine.begin() as connection:
+            connection.execute(text("DELETE FROM users WHERE email = 'mig-code@example.com'"))

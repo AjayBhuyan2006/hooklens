@@ -179,7 +179,11 @@ class Settings(BaseSettings):
     # Where the dashboard lives; verification links and the Google redirect after
     # sign-in point here.
     frontend_base_url: str = "http://localhost:5173"
-    email_verification_hours: int = Field(default=24, ge=1, le=168)
+    # The 4-digit code emailed at registration: how long it works, how many guesses
+    # it allows (there are only 10,000 codes, so keep this low) and the pause
+    # before another code may be requested.
+    email_code_minutes: int = Field(default=10, ge=1, le=60)
+    email_code_max_attempts: int = Field(default=5, ge=1, le=10)
     # Ask DNS whether the email's domain can receive mail (rejects "a@nonexistent-domain.xyz").
     email_check_deliverability: bool = True
 
@@ -208,7 +212,9 @@ class Settings(BaseSettings):
     rate_limit_register_ip: str = "5/3600"
     rate_limit_resend_email: str = "3/3600"
     rate_limit_resend_ip: str = "10/3600"
+    rate_limit_resend_cooldown: str = "1/60"
     rate_limit_verify_ip: str = "30/300"
+    rate_limit_verify_email: str = "10/900"
     rate_limit_google_ip: str = "30/300"
     rate_limit_webhook: str = "120/60"
     rate_limit_replay: str = "10/60"
@@ -220,7 +226,9 @@ class Settings(BaseSettings):
         "rate_limit_register_ip",
         "rate_limit_resend_email",
         "rate_limit_resend_ip",
+        "rate_limit_resend_cooldown",
         "rate_limit_verify_ip",
+        "rate_limit_verify_email",
         "rate_limit_google_ip",
         "rate_limit_webhook",
         "rate_limit_replay",

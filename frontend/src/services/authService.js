@@ -7,7 +7,7 @@ export async function getCurrentUser() {
 }
 
 /**
- * Creates the account and emails a confirmation link. Nobody is signed in
+ * Creates the account and emails a 4-digit confirmation code. Nobody is signed in
  * yet: resolves with { email, verification_required: true }.
  */
 export async function register({ email, password }) {
@@ -15,13 +15,13 @@ export async function register({ email, password }) {
   return response.data
 }
 
-/** Confirms an email address with the token from the emailed link. */
-export async function verifyEmail(token) {
-  const response = await api.post('/api/auth/verify-email', { token })
+/** Confirms an email address with the 4-digit code from the email. */
+export async function verifyEmail({ email, code }) {
+  const response = await api.post('/api/auth/verify-email', { email, code })
   return response.data
 }
 
-/** Asks for a new link. The answer is the same for every address. */
+/** Asks for a new code. The answer is the same for every address. */
 export async function resendVerification(email) {
   const response = await api.post('/api/auth/resend-verification', { email })
   return response.data

@@ -1,5 +1,5 @@
 -- HookLens database schema (PostgreSQL 16), generated from the Alembic migrations
--- at revision a9c3e5b71d24 with: pg_dump --schema-only --no-owner --no-privileges
+-- at revision b5d8f2a61c93 with: pg_dump --schema-only --no-owner --no-privileges
 --
 -- STRUCTURE ONLY: no users, no captured requests, no secrets.
 --
@@ -10,6 +10,9 @@
 -- Do not run it on a database that already has HookLens tables.
 -- Regenerate it after every new migration (see database/README.md).
 
+--
+-- PostgreSQL database dump
+--
 --
 -- PostgreSQL database dump
 --
@@ -204,7 +207,8 @@ CREATE TABLE public.email_verification_tokens (
     token_hash character varying(64) NOT NULL,
     created_at timestamp with time zone NOT NULL,
     expires_at timestamp with time zone NOT NULL,
-    used_at timestamp with time zone
+    used_at timestamp with time zone,
+    attempts integer DEFAULT 0 NOT NULL
 );
 
 
@@ -716,4 +720,4 @@ ALTER TABLE ONLY public.hooks
 
 
 
-INSERT INTO alembic_version (version_num) VALUES ('a9c3e5b71d24');
+INSERT INTO alembic_version (version_num) VALUES ('b5d8f2a61c93');

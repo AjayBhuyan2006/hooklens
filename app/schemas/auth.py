@@ -45,7 +45,9 @@ class RegisterResponse(BaseModel):
 class VerifyEmailRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    token: str = Field(min_length=20, max_length=200)
+    email: Email
+    # Exactly four digits. Anything else is refused before it can count as a guess.
+    code: str = Field(pattern=r"^[0-9]{4}$")
 
 
 class ResendVerificationRequest(BaseModel):

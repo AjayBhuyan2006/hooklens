@@ -23,7 +23,7 @@ from app.core import security
 from app.main import app
 from app.models import AuthSession, User
 from app.services import google_oauth_service as google
-from tests.conftest import CSRF_HEADERS, OWNER_PASSWORD, verification_token_for
+from tests.conftest import CSRF_HEADERS, OWNER_PASSWORD, verify_payload
 
 CLIENT_ID = "test-client.apps.googleusercontent.com"
 CLIENT_SECRET = "test-google-secret-value"
@@ -256,7 +256,7 @@ def test_email_case_does_not_create_a_second_account(anonymous_client, fake_goog
 
 def test_google_links_to_an_existing_verified_password_account(anonymous_client, fake_google, clean_database) -> None:
     anonymous_client.post("/api/auth/register", json={"email": "person@example.com", "password": OWNER_PASSWORD})
-    anonymous_client.post("/api/auth/verify-email", json={"token": verification_token_for("person@example.com")})
+    anonymous_client.post("/api/auth/verify-email", json=verify_payload("person@example.com"))
     response = sign_in_with(anonymous_client, fake_google)
     assert location(response) == f"{FRONTEND}/"
     (user,) = users(clean_database)

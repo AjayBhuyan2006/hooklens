@@ -1,5 +1,7 @@
 # HookLens – detailed reference (phase by phase)
 
+> **Note (Phase 10+):** email confirmation now uses a 4-digit code instead of an emailed link; where this reference still says "link" or `EMAIL_VERIFICATION_HOURS`, read the README section "Email verification and real email".
+>
 > This is the long reference written phase by phase. Start with the main [README](../README.md) and the [deployment guide](DEPLOYMENT.md). Relative commands below assume the project root as the working folder.
 
 - **Phase 1:** project foundation (FastAPI, PostgreSQL, SQLModel models, Alembic, tests).
@@ -79,7 +81,7 @@ Set in `.env` (see `.env.example`):
 | `FRONTEND_BASE_URL` | no (`http://localhost:5173`) | Where the dashboard is: emailed links and Google redirects point here |
 | `RETENTION_DAYS`, `RETENTION_MAX_DAYS`, `RETENTION_INTERVAL_MINUTES`, `RETENTION_BATCH_SIZE`, `RETENTION_MAX_BATCHES` | no (`0` = keep forever, `365`, `60`, `500`, `200`) | Data retention (Phase 9B) |
 | `EMAIL_BACKEND`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_STARTTLS`, `EMAIL_FROM` | no (`console`) | How verification emails are sent (Phase 9) |
-| `EMAIL_VERIFICATION_HOURS`, `EMAIL_CHECK_DELIVERABILITY` | no (`24`, `true`) | Link lifetime; DNS check of the email domain |
+| `EMAIL_CODE_MINUTES`, `EMAIL_CODE_MAX_ATTEMPTS`, `EMAIL_CHECK_DELIVERABILITY` | no (`24`, `true`) | Link lifetime; DNS check of the email domain |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | no (unset) | Sign in with Google; the button shows only when id and secret are set |
 | `PGADMIN_DEFAULT_EMAIL`, `PGADMIN_DEFAULT_PASSWORD`, `PGADMIN_PORT` | only for pgAdmin | Login of the optional pgAdmin container |
 | `RELAY_SECRET_KEY` | no (unset) | Encrypts sensitive headers so they can be forwarded. Without it they are not forwarded |
