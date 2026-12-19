@@ -25,6 +25,11 @@ was received.
 ### Copy any request as a cURL command
 ![Copy a captured request as a cURL command for PowerShell or bash](docs/screenshots/curl-export.png)
 
+### Relay deliveries, retries and replay
+![Delivery attempts with delivered and failed relays, retries and replay](docs/screenshots/deliveries.png)
+
+### Search and filter captured requests
+![Searching and filtering captured requests](docs/screenshots/search-analytics.png)
 
 ## 1. Features
 
