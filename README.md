@@ -11,6 +11,21 @@ was received.
 
 1. [Features](#1-features) · 2. [Tech stack](#2-tech-stack) · 3. [Architecture](#3-architecture) · 4. [Folder structure](#4-folder-structure) · 5. [Database design](#5-database-design) · 6. [Installation and local development](#6-installation-and-local-development-windows-powershell) · 7. [Environment variables](#7-environment-variables) · 8. [Docker](#8-docker) · 9. [API documentation](#9-api-documentation) · 10. [Authentication](#10-authentication) · 11. [Testing webhooks](#11-testing-webhooks) · 12. [Relay](#12-relay) · 13. [Replay](#13-replay) · 14. [Worker and retries](#14-worker-and-retries) · 15. [HMAC signatures](#15-hmac-signatures) · 16. [SSRF protection](#16-ssrf-protection) · 17. [Testing the project](#17-testing-the-project) · 18. [CI](#18-continuous-integration) · 19. [Deployment](#19-deployment) · 20. [Production readiness](#20-production-readiness) · 21. [Known limitations](#21-known-limitations) · 22. [Future improvements](#22-future-improvements)
 
+## Screenshots
+
+### Dashboard
+![Dashboard with request totals, delivery success rate and charts](docs/screenshots/dashboard.png)
+
+### A hook with its captured requests
+![A hook showing captured requests and their relay status](docs/screenshots/hook-detail.png)
+
+### Inspect every captured request
+![A captured webhook with its headers and JSON body, and a Replay button](docs/screenshots/request-inspector.png)
+
+### Copy any request as a cURL command
+![Copy a captured request as a cURL command for PowerShell or bash](docs/screenshots/curl-export.png)
+
+
 ## 1. Features
 
 - Catch every HTTP method on `/hook/<token>`: raw body (any content type, binary safe), headers, query parameters, sender IP, timing.
