@@ -77,11 +77,15 @@ def verify(db: Session, user: User | None, code: str, settings: Settings, *, now
     if row is None or now >= row.expires_at:
         raise InvalidVerificationCodeError
 
+    # Read what is needed from the row now: after the commit below, touching the
+    # object would reload it, and another request may have deleted it by then.
+    row_id, stored_hash = row.id, row.token_hash
+
     # Count this guess FIRST, atomically, and only go on if we were still within
     # the limit. Two simultaneous guesses cannot both slip under it.
     counted = db.exec(
         update(EmailVerificationToken)
-        .where(EmailVerificationToken.id == row.id, EmailVerificationToken.attempts < settings.email_code_max_attempts)
+        .where(EmailVerificationToken.id == row_id, EmailVerificationToken.attempts < settings.email_code_max_attempts)
         .values(attempts=EmailVerificationToken.attempts + 1)
         .returning(EmailVerificationToken.attempts)
     ).first()
@@ -91,18 +95,28 @@ def verify(db: Session, user: User | None, code: str, settings: Settings, *, now
     attempts_made = counted[0]
 
     expected = security.hash_code(_secret(settings), user.id, code)
-    if not hmac.compare_digest(expected, row.token_hash):
+    if not hmac.compare_digest(expected, stored_hash):
         if attempts_made >= settings.email_code_max_attempts:
             # Last guess used: throw the code away; a new one has to be requested.
-            db.exec(delete(EmailVerificationToken).where(EmailVerificationToken.id == row.id))
+            db.exec(delete(EmailVerificationToken).where(EmailVerificationToken.id == row_id))
             db.commit()
         raise InvalidVerificationCodeError
 
-    db.refresh(row)
-    row.used_at = now
+    # Right code. Claim it with ONE statement ("mark used, but only if it is still
+    # there and unused"). If another request destroyed or used it in the meantime
+    # (its last wrong guess, or the same code sent twice at once) nothing matches
+    # and the answer is the normal "invalid code", not a crash.
+    claimed = db.exec(
+        update(EmailVerificationToken)
+        .where(EmailVerificationToken.id == row_id, EmailVerificationToken.used_at.is_(None))
+        .values(used_at=now)
+        .returning(EmailVerificationToken.id)
+    ).first()
+    if claimed is None:
+        db.rollback()
+        raise InvalidVerificationCodeError
     user.email_verified = True
     user.email_verified_at = now
-    db.add(row)
     db.add(user)
     db.commit()
     db.refresh(user)

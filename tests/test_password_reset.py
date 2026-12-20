@@ -350,3 +350,48 @@ def test_the_code_is_not_written_to_the_log(account, caplog) -> None:
         code = reset_code_for(EMAIL)
         account.post(RESET, json=body(wrong_code()))
     assert code not in caplog.text and EMAIL not in caplog.text
+
+
+def test_a_code_destroyed_mid_check_is_refused_not_a_server_error(account, clean_database, monkeypatch) -> None:
+    """Same interleaving as for sign-up codes: the right code passes the guess
+    counter while another request's last wrong guess deletes it."""
+    from sqlalchemy import text
+
+    account.post(FORGOT, json={"email": EMAIL})
+    payload = body()
+    real_hash = security.hash_reset_code
+
+    def hash_then_lose_the_row(*args, **kwargs):
+        with clean_database.begin() as connection:
+            connection.execute(text("DELETE FROM password_reset_codes"))
+        return real_hash(*args, **kwargs)
+
+    monkeypatch.setattr(security, "hash_reset_code", hash_then_lose_the_row)
+    response = account.post(RESET, json=payload)
+    assert response.status_code == 400
+    assert "set-cookie" not in response.headers
+    monkeypatch.undo()
+    assert account.post("/api/auth/login", json={"email": EMAIL, "password": OWNER_PASSWORD}).status_code == 200
+
+
+def test_two_right_codes_at_once_reset_the_password_only_once(account, clean_database) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.services import password_reset_service
+
+    settings = get_settings()
+    account.post(FORGOT, json={"email": EMAIL})
+    right = reset_code_for(EMAIL)
+
+    def attempt(password: str) -> str:
+        with Session(clean_database) as session:
+            user = session.exec(select(User).where(User.email == EMAIL)).one()
+            try:
+                password_reset_service.reset(session, user, right, password, settings)
+                return "ok"
+            except password_reset_service.InvalidResetCodeError:
+                return "no"
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(attempt, [f"password number {i} here" for i in range(8)]))
+    assert results.count("ok") == 1

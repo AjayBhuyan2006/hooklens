@@ -502,3 +502,26 @@ def test_the_code_is_not_written_to_the_log(anonymous_client, caplog) -> None:
         anonymous_client.post(VERIFY, json=verify_payload(EMAIL, wrong_code()))
     assert "verification code is" not in caplog.text
     assert EMAIL not in caplog.text
+
+
+def test_a_code_destroyed_mid_check_is_refused_not_a_server_error(anonymous_client, clean_database, monkeypatch) -> None:
+    """The interleaving that failed in CI: the right code passes the guess counter,
+    and at that very moment another request's fifth wrong guess deletes the code.
+    The answer must be the normal "invalid code" (400), never a 500."""
+    from sqlalchemy import text
+
+    register(anonymous_client)
+    code = verification_code_for(EMAIL)
+    real_hash = security.hash_code
+
+    def hash_then_lose_the_row(*args, **kwargs):
+        with clean_database.begin() as connection:  # "the other request"
+            connection.execute(text("DELETE FROM email_verification_tokens"))
+        return real_hash(*args, **kwargs)
+
+    monkeypatch.setattr(security, "hash_code", hash_then_lose_the_row)
+    response = anonymous_client.post(VERIFY, json=verify_payload(EMAIL, code))
+    assert response.status_code == 400
+    assert response.json()["code"] == "invalid_code"
+    assert "set-cookie" not in response.headers
+    assert user_row(clean_database).email_verified is False

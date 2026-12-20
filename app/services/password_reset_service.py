@@ -86,10 +86,14 @@ def reset(
     if row is None or now >= row.expires_at:
         raise InvalidResetCodeError
 
+    # Read what is needed from the row now: after the commit below, touching the
+    # object would reload it, and another request may have deleted it by then.
+    row_id, stored_hash = row.id, row.code_hash
+
     # Count this guess FIRST, atomically; go on only if we were still within the limit.
     counted = db.exec(
         update(PasswordResetCode)
-        .where(PasswordResetCode.id == row.id, PasswordResetCode.attempts < settings.password_reset_max_attempts)
+        .where(PasswordResetCode.id == row_id, PasswordResetCode.attempts < settings.password_reset_max_attempts)
         .values(attempts=PasswordResetCode.attempts + 1)
         .returning(PasswordResetCode.attempts)
     ).first()
@@ -99,13 +103,25 @@ def reset(
     attempts_made = counted[0]
 
     expected = security.hash_reset_code(_secret(settings), user.id, code)
-    if not hmac.compare_digest(expected, row.code_hash):
+    if not hmac.compare_digest(expected, stored_hash):
         if attempts_made >= settings.password_reset_max_attempts:
-            db.exec(delete(PasswordResetCode).where(PasswordResetCode.id == row.id))
+            db.exec(delete(PasswordResetCode).where(PasswordResetCode.id == row_id))
             db.commit()
         raise InvalidResetCodeError
 
-    # Right code. Only now spend time hashing the new password.
+    # Right code. Claim it with ONE statement ("mark used, but only if it is still
+    # there and unused"), so the same code sent twice at once resets only once, and
+    # a code that another request just destroyed is refused instead of crashing.
+    claimed = db.exec(
+        update(PasswordResetCode)
+        .where(PasswordResetCode.id == row_id, PasswordResetCode.used_at.is_(None))
+        .values(used_at=now)
+        .returning(PasswordResetCode.id)
+    ).first()
+    if claimed is None:
+        db.rollback()
+        raise InvalidResetCodeError
+    # Only now spend time hashing the new password.
     user.password_hash = security.hash_password(new_password)
     if not user.email_verified:
         user.email_verified = True
